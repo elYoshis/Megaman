@@ -1,94 +1,87 @@
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 
-
 [RequireComponent(typeof(MovimientosJugador))]
-
 public class PlayerAnimator : MonoBehaviour
 {
-    [SerializeField] private Animator animator;
+    [SerializeField] Animator _animator;
 
     [Header("Ajustes de Motion Time")]
-    [Tooltip("Velocidad del _ciclo al caminar")]
-    [SerializeField] private float factorCicloCaminar = 0.2f;
+    [Tooltip("Velocidad del ciclo al caminar")]
+    [SerializeField] float _factorCicloCaminar = 0.2f;
 
-    [Tooltip("Velocidad del _ciclo al subir o bajar la escalera")]
-    [SerializeField] private float factorCicloEscalera = 0.25f;
+    [Tooltip("Velocidad del ciclo al subir o bajar la escalera")]
+    [SerializeField] float _factorCicloEscalera = 0.25f;
 
     [Tooltip("Velocidad vertical negativa a la que la animación de caída llega al 100%")]
-    [SerializeField] private float velocidadCaidaMax = 15f;
+    [SerializeField] float _velocidadCaidaMax = 15f;
 
-    private MovimientosJugador player;
+    static readonly int _estadoHash = Animator.StringToHash("Estado");
+    static readonly int _cicloHash = Animator.StringToHash("Ciclo");
 
-    private static readonly int EstadoHash = Animator.StringToHash("Estado");
-    private static readonly int CicloHash = Animator.StringToHash("Ciclo");
-
+    MovimientosJugador _player;
     float _ciclo;
 
-    private void Awake()
+    void Awake()
     {
-        player = GetComponent<MovimientosJugador>();
-        if (animator == null) animator = GetComponentInChildren<Animator>();
+        _player = GetComponent<MovimientosJugador>();
+        if (_animator == null) _animator = GetComponentInChildren<Animator>();
     }
 
-    private void Start()
+    void Start()
     {
-        ActualizarAnimacion(player._estado);
+        OnStateChanged(_player.EstadoActual);
     }
 
-    private void OnEnable()
+    void OnEnable()
     {
-        player.EstadoCambiado += ActualizarAnimacion;
+        _player.OnStateChanged += OnStateChanged;
     }
 
-    private void OnDisable()
+    void OnDisable()
     {
-        player.EstadoCambiado -= ActualizarAnimacion;
+        _player.OnStateChanged -= OnStateChanged;
     }
 
-    private void Update()
+    void Update()
     {
-        switch (player._estado)
+        switch (_player.EstadoActual)
         {
             case MovimientosJugador.Estado.Caminando:
-                _ciclo += Mathf.Abs(player.HorizontalSpeed) * factorCicloCaminar * Time.deltaTime;
+                _ciclo += Mathf.Abs(_player.HorizontalSpeed) * _factorCicloCaminar * Time.deltaTime;
                 _ciclo = Mathf.Repeat(_ciclo, 1f);
-                animator.SetFloat(CicloHash, _ciclo);
+                _animator.SetFloat(_cicloHash, _ciclo);
                 break;
 
             case MovimientosJugador.Estado.SubiendoEscalera:
-                // Positivo al subir, negativo al bajar (reversa), 0 si está quieto en la escalera
-                _ciclo += player.VerticalSpeed * factorCicloEscalera * Time.deltaTime;
+                _ciclo += _player.VerticalSpeed * _factorCicloEscalera * Time.deltaTime;
                 _ciclo = Mathf.Repeat(_ciclo, 1f);
-                animator.SetFloat(CicloHash, _ciclo);
+                _animator.SetFloat(_cicloHash, _ciclo);
                 break;
 
             case MovimientosJugador.Estado.Saltando:
-                // 0.0 al despegar (JumpForce) -> 0.99 en el punto más alto (0)
-                float progresoSalto = Mathf.InverseLerp(player.JumpForce, 0f, player.VerticalSpeed);
+                float progresoSalto = Mathf.InverseLerp(_player.JumpForce, 0f, _player.VerticalSpeed);
                 _ciclo = Mathf.Clamp(progresoSalto, 0f, 0.99f);
-                animator.SetFloat(CicloHash, _ciclo);
+                _animator.SetFloat(_cicloHash, _ciclo);
                 break;
 
             case MovimientosJugador.Estado.Cayendo:
-                // 0.0 al empezar a caer (0) -> 0.99 en caída rápida (-velocidadCaidaMax)
-                float progresoCaida = Mathf.InverseLerp(0f, -velocidadCaidaMax, player.VerticalSpeed);
+                float progresoCaida = Mathf.InverseLerp(0f, -_velocidadCaidaMax, _player.VerticalSpeed);
                 _ciclo = Mathf.Clamp(progresoCaida, 0f, 0.99f);
-                animator.SetFloat(CicloHash, _ciclo);
+                _animator.SetFloat(_cicloHash, _ciclo);
                 break;
         }
     }
 
-    private void ActualizarAnimacion(MovimientosJugador.Estado nuevoEstado)
+    void OnStateChanged(MovimientosJugador.Estado nuevoEstado)
     {
-        animator.SetInteger(EstadoHash, (int)nuevoEstado);
-
-        if (nuevoEstado == MovimientosJugador.Estado.Idle)
+        if (nuevoEstado == MovimientosJugador.Estado.Idle ||
+            nuevoEstado == MovimientosJugador.Estado.Saltando ||
+            nuevoEstado == MovimientosJugador.Estado.Cayendo)
         {
             _ciclo = 0f;
-            animator.SetFloat(CicloHash, _ciclo);
+            _animator.SetFloat(_cicloHash, _ciclo);
         }
-    }
 
+        _animator.SetInteger(_estadoHash, (int)nuevoEstado);
+    }
 }

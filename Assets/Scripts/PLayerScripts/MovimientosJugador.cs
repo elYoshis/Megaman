@@ -1,5 +1,3 @@
-using System.Collections;
-using System.Collections.Generic;
 using System;
 using UnityEngine;
 
@@ -8,240 +6,256 @@ public class MovimientosJugador : MonoBehaviour
 {
     public enum Estado { Idle = 1, Caminando = 2, SubiendoEscalera = 3, Saltando = 4, Cayendo = 5, Dash = 6 }
 
+    const string LADDER_TAG = "Escalera";
+
+    [Header("Estado Actual")]
+    [SerializeField] Estado _estado = Estado.Idle;
+
     [Header("Movimiento")]
-    [SerializeField] private float moveSpeed = 8f;      
+    [SerializeField] float _moveSpeed = 8f;
 
     [Header("Salto")]
-    [SerializeField] private float jumpForce = 12f;     
-    [SerializeField] private float gravityScale = 3f;   
+    [SerializeField] float _jumpForce = 12f;
+    [SerializeField] float _gravityScale = 3f;
 
     [Header("Dash")]
-    [SerializeField] private float dashSpeed = 20f;     
-    [SerializeField] private float dashDuration = 0.15f;
-    [SerializeField] private float dashCooldown = 1f;
+    [SerializeField] float _dashSpeed = 20f;
+    [SerializeField] float _dashDuration = 0.3f;
+    [SerializeField] float _dashCooldown = 1f;
 
     [Header("Escalera")]
-    [SerializeField] private float climbSpeed = 5f;
-    [SerializeField] private float climbHorizontalSpeed = 3f;
-    [SerializeField] private string ladderTag = "Escalera";
+    [SerializeField] float _climbSpeed = 5f;
+    //[SerializeField] float _climbHorizontalSpeed = 3f;
 
-    [Header("Deteccion de suelo")]
-    [SerializeField] private Transform groundCheck;     
-    [SerializeField] private float groundCheckRadius = 0.2f;    
-    [SerializeField] private LayerMask groundLayer;    
+    [Header("Detección de suelo")]
+    [SerializeField] Transform _groundCheck;
+    [SerializeField] float _groundCheckRadius = 0.2f;
+    [SerializeField] LayerMask _groundLayer;
 
     [Header("Visual (opcional)")]
-    [SerializeField] private Transform visual;
+    [SerializeField] Transform _visual;
 
-    public bool IsGrounded => isGrounded;
-    public bool IsDashing => isDashing;
-    public bool IsFacingRight => isFacingRight;
-    public float HorizontalSpeed => rb.velocity.x;
-    public float VerticalSpeed => rb.velocity.y;
-    public float JumpForce => jumpForce;
+    public Estado EstadoActual => _estado;
+    public bool IsGrounded => _isGrounded;
+    public bool IsDashing => _isDashing;
+    public bool IsFacingRight => _isFacingRight;
+    public float HorizontalSpeed => _rb.velocity.x;
+    public float VerticalSpeed => _rb.velocity.y;
+    public float JumpForce => _jumpForce;
 
-    public event Action<Estado> EstadoCambiado;
+    public event Action<Estado> OnStateChanged;
 
-    private Rigidbody rb;
-    private float horizontalInput;
-    private float verticalInput;
-    private bool isGrounded;
-    private bool isFacingRight = true;
+    Rigidbody _rb;
+    float _horizontalInput;
+    float _verticalInput;
+    bool _isGrounded;
+    bool _isFacingRight = true;
 
-    bool isDashing;                 
-    float dashDirection;            
-    float dashTimer;               
-    float cooldownTimer;
+    bool _isDashing;
+    float _dashDirection;
+    float _dashTimer;
+    float _cooldownTimer;
 
-    private int contactosEscalera;
-    private bool estaTocandoEscalera => contactosEscalera > 0;
-    private bool estaEnEscalera;
-    private float ladderRegrabTimer;
+    int _contactosEscalera;
+    bool _estaEnEscalera;
+    float _ladderRegrabTimer;
+    float _escaleraCentroX;
 
-    public Estado _estado=Estado.Idle;
+    bool EstaTocandoEscalera => _contactosEscalera > 0;
 
-    private void Awake()
+    void Awake()
     {
-        rb = GetComponent<Rigidbody>();
-
-        rb.useGravity = false;
-
-        rb.constraints = RigidbodyConstraints.FreezePositionZ | RigidbodyConstraints.FreezeRotation;
+        _rb = GetComponent<Rigidbody>();
+        _rb.useGravity = false;
+        _rb.constraints = RigidbodyConstraints.FreezePositionZ | RigidbodyConstraints.FreezeRotation;
     }
 
-    private void Update()
+    void Update()
     {
-        cooldownTimer -= Time.deltaTime;
-        if (ladderRegrabTimer > 0f) ladderRegrabTimer -= Time.deltaTime;
+        if (_cooldownTimer > 0f) _cooldownTimer -= Time.deltaTime;
+        if (_ladderRegrabTimer > 0f) _ladderRegrabTimer -= Time.deltaTime;
 
-        if (isDashing)
+        if (_isDashing)
         {
-            dashTimer -= Time.deltaTime;
-            if (dashTimer <= 0f) EndDash();
+            _dashTimer -= Time.deltaTime;
+            if (_dashTimer <= 0f) EndDash();
             return;
         }
 
-        horizontalInput = Input.GetAxisRaw("Horizontal");
-        verticalInput = Input.GetAxisRaw("Vertical");
+        _horizontalInput = Input.GetAxisRaw("Horizontal");
+        _verticalInput = Input.GetAxisRaw("Vertical");
 
-        if (horizontalInput > 0 && !isFacingRight) Flip();
-        if (horizontalInput < 0 && isFacingRight) Flip();
+        if (!_estaEnEscalera) { 
 
-        if (estaTocandoEscalera && !estaEnEscalera && ladderRegrabTimer <= 0f && Mathf.Abs(verticalInput) > 0.1f)
-        {
-            estaEnEscalera = true;
-            rb.velocity = Vector3.zero;
+            if (_horizontalInput > 0f && !_isFacingRight) Flip();
+            if (_horizontalInput < 0f && _isFacingRight) Flip();
+        
         }
 
-        if (estaEnEscalera && isGrounded && verticalInput < -0.1f)
+        if (EstaTocandoEscalera && !_estaEnEscalera && _ladderRegrabTimer <= 0f && Mathf.Abs(_verticalInput) > 0.1f)
         {
-            estaEnEscalera = false;
+            EntrarEscalera();
+            
+        }
+
+        if (_estaEnEscalera && _isGrounded && _verticalInput < -0.1f)
+        {
+            SoltarEscalera(false);
         }
 
         if (Input.GetButtonDown("Jump"))
         {
-            if (estaEnEscalera)
+            if (_estaEnEscalera)
             {
-                estaEnEscalera = false;
-                ladderRegrabTimer = 0.2f;
-                Jump();
+
+                bool saltarAlSoltar = _verticalInput >= -0.1f;
+                SoltarEscalera(saltarAlSoltar);
             }
-            else if (isGrounded)
+            else if (_isGrounded)
             {
                 Jump();
             }
         }
-        if (Input.GetKeyDown(KeyCode.LeftShift) && cooldownTimer <= 0f)
+
+        if (Input.GetKeyDown(KeyCode.LeftShift) && _cooldownTimer <= 0f)
         {
-            estaEnEscalera = false;
             StartDash();
         }
-
-       
     }
 
-    private void FixedUpdate()
+    void FixedUpdate()
     {
-        isGrounded = Physics.CheckSphere(groundCheck.position,groundCheckRadius,groundLayer,QueryTriggerInteraction.Ignore);
+        _isGrounded = Physics.CheckSphere(
+            _groundCheck.position,
+            _groundCheckRadius,
+            _groundLayer,
+            QueryTriggerInteraction.Ignore);
 
-        if (isDashing)
+        if (_isDashing)
         {
-            rb.velocity = new Vector3(dashDirection * dashSpeed, 0f, 0f);
+            _rb.velocity = new Vector3(_dashDirection * _dashSpeed, 0f, 0f);
             CambiarEstado(Estado.Dash);
             return;
         }
 
-        if (estaEnEscalera)
+        if (_estaEnEscalera)
         {
             SubirEscalera();
             CambiarEstado(Estado.SubiendoEscalera);
             return;
         }
 
-        rb.AddForce(Physics.gravity * gravityScale, ForceMode.Acceleration);
-
-        rb.velocity = new Vector3(horizontalInput * moveSpeed, rb.velocity.y, 0f);
+        _rb.AddForce(Physics.gravity * _gravityScale, ForceMode.Acceleration);
+        _rb.velocity = new Vector3(_horizontalInput * _moveSpeed, _rb.velocity.y, 0f);
 
         ActualizarEstado();
-
-        
     }
 
-    private void ActualizarEstado()
+    void ActualizarEstado()
     {
-        if (isGrounded && rb.velocity.y <= 0.1f)
+        if (_isGrounded && _rb.velocity.y <= 0.1f)
         {
-            if (Mathf.Abs(horizontalInput) < 0.01f)
+            if (Mathf.Abs(_horizontalInput) < 0.01f)
                 CambiarEstado(Estado.Idle);
             else
                 CambiarEstado(Estado.Caminando);
         }
         else
         {
-            if (rb.velocity.y > 0.1f)
+            if (_rb.velocity.y > 0.1f)
                 CambiarEstado(Estado.Saltando);
             else
                 CambiarEstado(Estado.Cayendo);
         }
     }
 
-
-
-    private void Jump()
+    void Jump()
     {
-        rb.velocity = new Vector3(rb.velocity.x, jumpForce, 0f);
+        _rb.velocity = new Vector3(_rb.velocity.x, _jumpForce, 0f);
         CambiarEstado(Estado.Saltando);
     }
 
-    private void StartDash()
+    void StartDash()
     {
-        if (!isGrounded) return;
-        isDashing = true;
-        dashTimer = dashDuration;
+        if (!_isGrounded || _estaEnEscalera) return;
 
-        if (horizontalInput != 0) dashDirection = Mathf.Sign(horizontalInput);
-        else dashDirection = isFacingRight ? 1f : -1f;
+        _isDashing = true;
+        _dashTimer = _dashDuration;
+
+        if (_horizontalInput != 0f) _dashDirection = Mathf.Sign(_horizontalInput);
+        else _dashDirection = _isFacingRight ? 1f : -1f;
 
         CambiarEstado(Estado.Dash);
     }
 
-    private void EndDash()
+    void EndDash()
     {
-        isDashing = false;
-        cooldownTimer = dashCooldown;      
-        rb.velocity = Vector3.zero;        
+        _isDashing = false;
+        _cooldownTimer = _dashCooldown;
+        _rb.velocity = Vector3.zero;
     }
 
-    private void CambiarEstado(Estado nuevoEstado)
+    void CambiarEstado(Estado nuevoEstado)
     {
         if (_estado == nuevoEstado) return;
         _estado = nuevoEstado;
-        EstadoCambiado?.Invoke(_estado);
+        OnStateChanged?.Invoke(_estado);
     }
 
-    private void Flip()
+    void Flip()
     {
-        isFacingRight = !isFacingRight;
+        _isFacingRight = !_isFacingRight;
 
-        Transform target = visual != null ? visual : transform;
-
-        target.localRotation = Quaternion.Euler(0f, isFacingRight ? 0f : -180f, 0f);
-
-        Debug.Log("Flip: mira a la derecha = " + isFacingRight);
+        Transform target = _visual != null ? _visual : transform;
+        target.localRotation = Quaternion.Euler(0f, _isFacingRight ? 0f : -180f, 0f);
     }
 
-    private void SubirEscalera()
-    {
-        rb.velocity = new Vector3(horizontalInput * climbHorizontalSpeed, verticalInput * climbSpeed, 0f);
+    void EntrarEscalera() {
+
+        _estaEnEscalera = true;
+        _rb.velocity = Vector3.zero;
+
+        Vector3 posicionCentrada = new Vector3(_escaleraCentroX, transform.position.y, transform.position.z);
+        transform.position = posicionCentrada;
+        _rb.position = posicionCentrada;
     }
 
-    private void OnTriggerEnter(Collider other)
+    void SoltarEscalera(bool saltar) {
+        _estaEnEscalera = false;
+        _ladderRegrabTimer = 0.2f;
+        if (saltar) Jump(); 
+    }
+
+    void SubirEscalera()
     {
-        if (other.CompareTag(ladderTag))
+        _rb.velocity = new Vector3(0f, _verticalInput * _climbSpeed, 0f);
+    }
+
+    void OnTriggerEnter(Collider other)
+    {
+        if (other.CompareTag(LADDER_TAG))
         {
-            contactosEscalera++;
+            _contactosEscalera++;
+            _escaleraCentroX = other.bounds.center.x;
         }
     }
 
-    private void OnTriggerExit(Collider other)
+    void OnTriggerExit(Collider other)
     {
-        if (other.CompareTag(ladderTag))
+        if (other.CompareTag(LADDER_TAG))
         {
-            contactosEscalera = Mathf.Max(0, contactosEscalera - 1);
-            if (contactosEscalera == 0)
+            _contactosEscalera = Mathf.Max(0, _contactosEscalera - 1);
+            if (_contactosEscalera == 0)
             {
-                estaEnEscalera = false;
+                _estaEnEscalera = false;
             }
         }
     }
 
-    private void OnDrawGizmosSelected()
+    void OnDrawGizmosSelected()
     {
-        if (groundCheck == null) return;
+        if (_groundCheck == null) return;
         Gizmos.color = Color.red;
-        Gizmos.DrawWireSphere(groundCheck.position, groundCheckRadius);
+        Gizmos.DrawWireSphere(_groundCheck.position, _groundCheckRadius);
     }
-
-    
-
 }
