@@ -25,6 +25,7 @@ public class MovimientosJugador : MonoBehaviour
 
     [Header("Escalera")]
     [SerializeField] float _climbSpeed = 5f;
+    [SerializeField] float _margenTope = 0.25f;
     //[SerializeField] float _climbHorizontalSpeed = 3f;
 
     [Header("Detección de suelo")]
@@ -59,13 +60,18 @@ public class MovimientosJugador : MonoBehaviour
     int _contactosEscalera;
     bool _estaEnEscalera;
     float _ladderRegrabTimer;
-    float _escaleraCentroX;
+    //float _escaleraCentroX;
+
+    Collider[] _collidersJugador;
+    Escalera _escaleraActual;
+    Collider _plataformaIgnorada;
 
     bool EstaTocandoEscalera => _contactosEscalera > 0;
 
     void Awake()
     {
         _rb = GetComponent<Rigidbody>();
+        _collidersJugador = GetComponentsInChildren<Collider>();
         _rb.useGravity = false;
         _rb.constraints = RigidbodyConstraints.FreezePositionZ | RigidbodyConstraints.FreezeRotation;
     }
@@ -92,16 +98,25 @@ public class MovimientosJugador : MonoBehaviour
         
         }
 
-        if (EstaTocandoEscalera && !_estaEnEscalera && _ladderRegrabTimer <= 0f && Mathf.Abs(_verticalInput) > 0.1f)
-        {
-            EntrarEscalera();
-            
+        if (_escaleraActual != null) {
+            float piesY = _groundCheck.position.y;
+            bool estaEnLaCima = piesY >= _escaleraActual.TechoPlataforma - _margenTope;
+            bool debajoDePlataforma = piesY < _escaleraActual.BasePlataforma - _groundCheckRadius;
+
+            if (EstaTocandoEscalera && !_estaEnEscalera && _ladderRegrabTimer <= 0f) {
+                bool quiereSubir = _verticalInput > 0.1f && !estaEnLaCima;
+                bool quiereBajar = _verticalInput < -0.1f && (estaEnLaCima || !_isGrounded);
+
+                if (quiereSubir || quiereBajar) {
+                    EntrarEscalera();
+                }
+            }
+            if (_estaEnEscalera && _isGrounded && _verticalInput < -0.1f && debajoDePlataforma) {
+                SoltarEscalera(false);
+            }
         }
 
-        if (_estaEnEscalera && _isGrounded && _verticalInput < -0.1f)
-        {
-            SoltarEscalera(false);
-        }
+        
 
         if (Input.GetButtonDown("Jump"))
         {
@@ -125,11 +140,9 @@ public class MovimientosJugador : MonoBehaviour
 
     void FixedUpdate()
     {
-        _isGrounded = Physics.CheckSphere(
-            _groundCheck.position,
-            _groundCheckRadius,
-            _groundLayer,
-            QueryTriggerInteraction.Ignore);
+        _isGrounded = Physics.CheckSphere(_groundCheck.position,_groundCheckRadius,_groundLayer,QueryTriggerInteraction.Ignore);
+
+        RevisarColisionPLataforma();
 
         if (_isDashing)
         {
@@ -141,7 +154,7 @@ public class MovimientosJugador : MonoBehaviour
         if (_estaEnEscalera)
         {
             SubirEscalera();
-            CambiarEstado(Estado.SubiendoEscalera);
+            if(_estaEnEscalera) CambiarEstado(Estado.SubiendoEscalera);
             return;
         }
 
@@ -199,6 +212,9 @@ public class MovimientosJugador : MonoBehaviour
     {
         if (_estado == nuevoEstado) return;
         _estado = nuevoEstado;
+        //debug
+        Debug.Log($"[ESTADO] -> {_estado} | IsGrounded: {_isGrounded} | VelY: {_rb.velocity.y:F2}");
+        //fin debug
         OnStateChanged?.Invoke(_estado);
     }
 
@@ -211,32 +227,116 @@ public class MovimientosJugador : MonoBehaviour
     }
 
     void EntrarEscalera() {
-
         _estaEnEscalera = true;
         _rb.velocity = Vector3.zero;
 
-        Vector3 posicionCentrada = new Vector3(_escaleraCentroX, transform.position.y, transform.position.z);
+        if (_escaleraActual.PlataformaSuperior != null) {
+            _plataformaIgnorada = _escaleraActual.PlataformaSuperior;
+            IgnorarPlataforma(_plataformaIgnorada, true);
+        }
+
+        Vector3 posicionCentrada = new Vector3(_escaleraActual.CentroX, transform.position.y, transform.position.z);
         transform.position = posicionCentrada;
         _rb.position = posicionCentrada;
+
+        string nombrePlat = "NULL";
+        if (_escaleraActual.PlataformaSuperior != null) nombrePlat = _escaleraActual.PlataformaSuperior.name;
+
+
+        //debug
+        Debug.Log($"[ESCALERA] ENTRAR | Plataforma: {nombrePlat} | Techo: {_escaleraActual.TechoPlataforma:F2} | PiesY: {_groundCheck.position.y:F2}");
     }
 
+    void SubirEscalera() {
+        bool llegoArriba = _escaleraActual != null && _verticalInput > 0.1f && _groundCheck.position.y >= _escaleraActual.TechoPlataforma - _margenTope;
+        //debug
+        if (_escaleraActual != null)
+        {
+            float metaY = _escaleraActual.TechoPlataforma - _margenTope;
+            Debug.Log($"[ESCALERA] SUBIENDO | PiesY: {_groundCheck.position.y:F2} / MetaY: {metaY:F2} | InputY: {_verticalInput}");
+        }
+        //fin debug
+
+        if (llegoArriba) {
+            SubirPlataforma();
+            return;
+        }
+        _rb.velocity = new Vector3(0f, _verticalInput * _climbSpeed, 0f);
+    }
+
+    void SubirPlataforma() {
+        float distanciaPies = transform.position.y - _groundCheck.position.y;
+        float alturaFinal = _escaleraActual.TechoPlataforma + distanciaPies + 0.05f;
+        Vector3 destino = new Vector3(_escaleraActual.CentroX, alturaFinal, transform.position.z);
+
+        _estaEnEscalera = false;
+        _ladderRegrabTimer = 0.25f;
+        _rb.velocity = Vector3.zero;
+        transform.position = destino;
+        _rb.position = destino;
+
+        if (_plataformaIgnorada != null) {
+            IgnorarPlataforma(_plataformaIgnorada, false);
+            _plataformaIgnorada = null;
+        }
+        //debug
+        Debug.Log($"[ESCALERA] SUBIR A PLATAFORMA OK | AlturaFinal: {alturaFinal:F2} | Techo: {_escaleraActual.TechoPlataforma:F2} | DistPies: {distanciaPies:F2}");
+
+        CambiarEstado(Estado.Idle);
+    }
+
+    void RevisarColisionPLataforma() { 
+        if(_estaEnEscalera || _plataformaIgnorada == null) return;
+
+        if (!EstaTocando(_plataformaIgnorada)) {
+            IgnorarPlataforma(_plataformaIgnorada, false);
+            _plataformaIgnorada = null;
+        }
+    }
+
+    void IgnorarPlataforma(Collider plataforma, bool ignorar) {
+        foreach (Collider col in _collidersJugador) {
+            Physics.IgnoreCollision(col, plataforma, ignorar);
+        }
+    }
+
+    bool EstaTocando(Collider otro) { 
+        foreach(Collider col in _collidersJugador){
+
+            if (col.bounds.Intersects(otro.bounds)) return true;
+        }
+        return false;
+    }
+
+
     void SoltarEscalera(bool saltar) {
+
+        //debug
+        Debug.Log($"[ESCALERA] SOLTAR | Saltar: {saltar} | IsGrounded: {_isGrounded} | PiesY: {_groundCheck.position.y:F2}");
+        //fin debug
         _estaEnEscalera = false;
         _ladderRegrabTimer = 0.2f;
         if (saltar) Jump(); 
     }
 
-    void SubirEscalera()
-    {
-        _rb.velocity = new Vector3(0f, _verticalInput * _climbSpeed, 0f);
-    }
-
+    
     void OnTriggerEnter(Collider other)
     {
         if (other.CompareTag(LADDER_TAG))
         {
             _contactosEscalera++;
-            _escaleraCentroX = other.bounds.center.x;
+            Escalera escalera = other.GetComponent<Escalera>();
+
+            //debug
+            if (_contactosEscalera == 0)
+            {
+                Debug.Log($"[ESCALERA] SALIÓ TRIGGER | EstabaEnEscalera: {_estaEnEscalera} | PlatIgnorada: {_plataformaIgnorada != null} | PiesY: {_groundCheck.position.y:F2}");
+                _estaEnEscalera = false;
+                _escaleraActual = null;
+            }
+            //fin debug
+
+            if (escalera != null) _escaleraActual = escalera;
         }
     }
 
@@ -245,9 +345,9 @@ public class MovimientosJugador : MonoBehaviour
         if (other.CompareTag(LADDER_TAG))
         {
             _contactosEscalera = Mathf.Max(0, _contactosEscalera - 1);
-            if (_contactosEscalera == 0)
-            {
+            if (_contactosEscalera == 0) {
                 _estaEnEscalera = false;
+                _escaleraActual = null;
             }
         }
     }
