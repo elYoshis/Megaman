@@ -4,7 +4,7 @@ using UnityEngine;
 [RequireComponent(typeof(Rigidbody))]
 public class MovimientosJugador : MonoBehaviour
 {
-    public enum Estado { Idle = 1, Caminando = 2, SubiendoEscalera = 3, Saltando = 4, Cayendo = 5, Dash = 6 }
+    public enum Estado { Idle = 1, Caminando = 2, SubiendoEscalera = 3, Saltando = 4, Cayendo = 5, Dash = 6, DeslizandoPared = 7 }
 
     const string LADDER_TAG = "Escalera";
 
@@ -27,6 +27,12 @@ public class MovimientosJugador : MonoBehaviour
     [SerializeField] float _climbSpeed = 5f;
     [SerializeField] float _margenTope = 0.25f;
     //[SerializeField] float _climbHorizontalSpeed = 3f;
+
+    [Header("Pared")]
+    [SerializeField] float _wallSlideSpeed = 2.5f;
+    [SerializeField] float _wallCheckDistance = 0.6f;
+    [SerializeField] float _wallJumpForceX = 10f;
+    [SerializeField] LayerMask _wallLayer;
 
     [Header("Detección de suelo")]
     [SerializeField] Transform _groundCheck;
@@ -66,6 +72,8 @@ public class MovimientosJugador : MonoBehaviour
     Escalera _escaleraActual;
     Collider _plataformaIgnorada;
 
+    bool _estaEnPared;
+    float _wallJumpTimer;
     bool EstaTocandoEscalera => _contactosEscalera > 0;
 
     void Awake()
@@ -74,12 +82,22 @@ public class MovimientosJugador : MonoBehaviour
         _collidersJugador = GetComponentsInChildren<Collider>();
         _rb.useGravity = false;
         _rb.constraints = RigidbodyConstraints.FreezePositionZ | RigidbodyConstraints.FreezeRotation;
+
+        PhysicMaterial sinFriccion = new PhysicMaterial("SinFriccion");
+        sinFriccion.dynamicFriction = 0f;
+        sinFriccion.staticFriction = 0f;
+        sinFriccion.frictionCombine = PhysicMaterialCombine.Minimum;
+
+        foreach(Collider col in _collidersJugador) {
+            col.material = sinFriccion;
+        }
     }
 
     void Update()
     {
         if (_cooldownTimer > 0f) _cooldownTimer -= Time.deltaTime;
         if (_ladderRegrabTimer > 0f) _ladderRegrabTimer -= Time.deltaTime;
+        if (_wallJumpTimer > 0f) _wallJumpTimer -= Time.deltaTime;
 
         if (_isDashing)
         {
@@ -91,7 +109,7 @@ public class MovimientosJugador : MonoBehaviour
         _horizontalInput = Input.GetAxisRaw("Horizontal");
         _verticalInput = Input.GetAxisRaw("Vertical");
 
-        if (!_estaEnEscalera) { 
+        if (!_estaEnEscalera && _wallJumpTimer<=0f) { 
 
             if (_horizontalInput > 0f && !_isFacingRight) Flip();
             if (_horizontalInput < 0f && _isFacingRight) Flip();
@@ -130,6 +148,9 @@ public class MovimientosJugador : MonoBehaviour
             {
                 Jump();
             }
+            else if (_estaEnPared) {
+                WallJump();
+            }
         }
 
         if (Input.GetKeyDown(KeyCode.LeftShift) && _cooldownTimer <= 0f)
@@ -142,6 +163,7 @@ public class MovimientosJugador : MonoBehaviour
     {
         _isGrounded = Physics.CheckSphere(_groundCheck.position,_groundCheckRadius,_groundLayer,QueryTriggerInteraction.Ignore);
 
+        DetectarPared();
         RevisarColisionPLataforma();
 
         if (_isDashing)
@@ -158,8 +180,22 @@ public class MovimientosJugador : MonoBehaviour
             return;
         }
 
+        if (_estaEnPared) {
+            DeslizarEnPared();
+            CambiarEstado(Estado.DeslizandoPared);
+            return;
+        }
+
         _rb.AddForce(Physics.gravity * _gravityScale, ForceMode.Acceleration);
-        _rb.velocity = new Vector3(_horizontalInput * _moveSpeed, _rb.velocity.y, 0f);
+        
+        if(_wallJumpTimer <= 0f)
+        {
+
+            _rb.velocity = new Vector3(_horizontalInput * _moveSpeed, _rb.velocity.y, 0f);
+
+        }
+
+
 
         ActualizarEstado();
     }
@@ -319,6 +355,48 @@ public class MovimientosJugador : MonoBehaviour
         if (saltar) Jump(); 
     }
 
+
+    void DetectarPared() {
+
+        if (_isGrounded || _estaEnEscalera || _isDashing || _wallJumpTimer > 0f)
+        {
+            _estaEnPared = false;
+            return;
+        }
+
+        Vector3 direccion = Vector3.right;
+        if (!_isFacingRight) direccion = Vector3.left;
+
+        bool tocaPared = Physics.Raycast(transform.position, direccion, _wallCheckDistance, _wallLayer, QueryTriggerInteraction.Ignore);
+        
+        bool empujando = Mathf.Abs(_horizontalInput) > 0.1f;
+
+        if (tocaPared && !_isGrounded && !_estaEnEscalera && !_isDashing && empujando && _rb.velocity.y <= 0.1f && _wallJumpTimer <= 0f)
+        {
+            _estaEnPared = true;
+        }
+        else {
+            _estaEnPared = false;
+        }
+
+    }
+
+    void DeslizarEnPared() {
+        _rb.velocity = new Vector3(0f, -_wallSlideSpeed, 0f);
+    }
+
+    void WallJump() {
+        _estaEnPared = false;
+        _wallJumpTimer = 0.15f;
+
+        Flip();
+
+        float empujeX = _wallJumpForceX;
+        if (!_isFacingRight) empujeX = -_wallJumpForceX;
+
+        _rb.velocity = new Vector3(empujeX, _jumpForce, 0f);
+        CambiarEstado(Estado.Saltando);
+    }
     
     void OnTriggerEnter(Collider other)
     {
@@ -357,5 +435,11 @@ public class MovimientosJugador : MonoBehaviour
         if (_groundCheck == null) return;
         Gizmos.color = Color.red;
         Gizmos.DrawWireSphere(_groundCheck.position, _groundCheckRadius);
+
+        Vector3 direccionPared = Vector3.right;
+        if (!_isFacingRight) direccionPared = Vector3.left;
+
+        Gizmos.color = Color.cyan;
+        Gizmos.DrawLine(transform.position, transform.position + direccionPared * _wallCheckDistance);
     }
 }

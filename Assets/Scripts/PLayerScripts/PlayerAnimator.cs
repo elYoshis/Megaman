@@ -69,6 +69,13 @@ public class PlayerAnimator : MonoBehaviour
                 _ciclo = Mathf.Clamp(progresoCaida, 0f, 0.99f);
                 _animator.SetFloat(_cicloHash, _ciclo);
                 break;
+
+            case MovimientosJugador.Estado.DeslizandoPared:
+                float deslizamientoPared = Mathf.InverseLerp(0f, -_velocidadCaidaMax, 0f);
+                _ciclo = Mathf.Clamp(deslizamientoPared, 0f, 0.99f);
+                _animator.SetFloat(_cicloHash, _ciclo);
+                break;
+
         }
     }
 
