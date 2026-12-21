@@ -4,9 +4,10 @@ using UnityEngine;
 [RequireComponent(typeof(Rigidbody))]
 public class MovimientosJugador : MonoBehaviour
 {
-    public enum Estado { Idle = 1, Caminando = 2, SubiendoEscalera = 3, Saltando = 4, Cayendo = 5, Dash = 6, DeslizandoPared = 7 }
+    public enum Estado { Idle = 1, Caminando = 2, SubiendoEscalera = 3, Saltando = 4, Cayendo = 5, Dash = 6, DeslizandoPared = 7, Danio = 8}
 
     const string LADDER_TAG = "Escalera";
+    const string DAMAGE_TAG = "Danio";
 
     [Header("Estado Actual")]
     [SerializeField] Estado _estado = Estado.Idle;
@@ -33,6 +34,14 @@ public class MovimientosJugador : MonoBehaviour
     [SerializeField] float _wallCheckDistance = 0.6f;
     [SerializeField] float _wallJumpForceX = 10f;
     [SerializeField] LayerMask _wallLayer;
+
+    [Header("Daño")]
+    [SerializeField] float _danioRetroceso = 6f;
+    [SerializeField] float _danioDuracion = 0.25f;
+    [SerializeField] float _invulnerableExtra = 0.5f;
+    [SerializeField] float _danioRetrocesoAire = 3f;
+    [SerializeField] float _danioDuracionAire = 0.5f;
+    [SerializeField] float _danioCaidaLenta = 2f;
 
     [Header("Detección de suelo")]
     [SerializeField] Transform _groundCheck;
@@ -73,8 +82,16 @@ public class MovimientosJugador : MonoBehaviour
     Collider _plataformaIgnorada;
 
     bool _estaEnPared;
+    bool _tocaPared;
     float _wallJumpTimer;
     bool EstaTocandoEscalera => _contactosEscalera > 0;
+
+    bool _estaEnDanio;
+    float _danioTimer;
+    float _invulnerableTimer;
+    float _empujeDanioX;
+    bool _danioEnAire;
+
 
     void Awake()
     {
@@ -95,9 +112,24 @@ public class MovimientosJugador : MonoBehaviour
 
     void Update()
     {
+        
         if (_cooldownTimer > 0f) _cooldownTimer -= Time.deltaTime;
         if (_ladderRegrabTimer > 0f) _ladderRegrabTimer -= Time.deltaTime;
         if (_wallJumpTimer > 0f) _wallJumpTimer -= Time.deltaTime;
+        if (_invulnerableTimer > 0f) _invulnerableTimer -= Time.deltaTime;
+
+        if (_estaEnDanio)
+        {
+
+            _danioTimer -= Time.deltaTime;
+            if (_danioTimer <= 0f) { 
+                _estaEnDanio = false;
+                _danioEnAire = false;
+            
+            }
+            return;
+
+        }
 
         if (_isDashing)
         {
@@ -166,6 +198,22 @@ public class MovimientosJugador : MonoBehaviour
         DetectarPared();
         RevisarColisionPLataforma();
 
+        if (_estaEnDanio)
+        {
+            if (_danioEnAire)
+            {
+                _rb.velocity = new Vector3(_empujeDanioX, -_danioCaidaLenta, 0f);
+            }
+            else
+            {
+                _rb.AddForce(Physics.gravity * _gravityScale, ForceMode.Acceleration);
+                _rb.velocity = new Vector3(_empujeDanioX, _rb.velocity.y, 0f);
+            }
+
+            CambiarEstado(Estado.Danio);
+            return;
+        }
+
         if (_isDashing)
         {
             _rb.velocity = new Vector3(_dashDirection * _dashSpeed, 0f, 0f);
@@ -195,8 +243,6 @@ public class MovimientosJugador : MonoBehaviour
 
         }
 
-
-
         ActualizarEstado();
     }
 
@@ -204,7 +250,7 @@ public class MovimientosJugador : MonoBehaviour
     {
         if (_isGrounded && _rb.velocity.y <= 0.1f)
         {
-            if (Mathf.Abs(_horizontalInput) < 0.01f)
+            if (Mathf.Abs(_horizontalInput) < 0.01f || _tocaPared) 
                 CambiarEstado(Estado.Idle);
             else
                 CambiarEstado(Estado.Caminando);
@@ -358,8 +404,9 @@ public class MovimientosJugador : MonoBehaviour
 
     void DetectarPared() {
 
-        if (_isGrounded || _estaEnEscalera || _isDashing || _wallJumpTimer > 0f)
+        if (_estaEnEscalera || _isDashing ||_estaEnDanio || _wallJumpTimer > 0f)
         {
+            _tocaPared = false;
             _estaEnPared = false;
             return;
         }
@@ -367,11 +414,10 @@ public class MovimientosJugador : MonoBehaviour
         Vector3 direccion = Vector3.right;
         if (!_isFacingRight) direccion = Vector3.left;
 
-        bool tocaPared = Physics.Raycast(transform.position, direccion, _wallCheckDistance, _wallLayer, QueryTriggerInteraction.Ignore);
-        
+        _tocaPared = Physics.Raycast(transform.position, direccion, _wallCheckDistance, _wallLayer, QueryTriggerInteraction.Ignore);
         bool empujando = Mathf.Abs(_horizontalInput) > 0.1f;
 
-        if (tocaPared && !_isGrounded && !_estaEnEscalera && !_isDashing && empujando && _rb.velocity.y <= 0.1f && _wallJumpTimer <= 0f)
+        if (_tocaPared && !_isGrounded &&  empujando && _rb.velocity.y <= 0.1f)
         {
             _estaEnPared = true;
         }
@@ -396,6 +442,53 @@ public class MovimientosJugador : MonoBehaviour
 
         _rb.velocity = new Vector3(empujeX, _jumpForce, 0f);
         CambiarEstado(Estado.Saltando);
+    }
+
+    public void RecibirDanio()
+    {
+
+        if (_invulnerableTimer > 0f) return;
+
+        bool enSueloNormal = _isGrounded && !_isDashing && !_estaEnEscalera;
+        bool enAireNormal = !_isGrounded && !_isDashing && !_estaEnEscalera && !_estaEnPared;
+
+        _empujeDanioX = 0f;
+        _danioEnAire = false;
+        float duracion = _danioDuracion;
+
+        if (enSueloNormal) {
+            if (IsFacingRight) _empujeDanioX = -_danioRetroceso;
+            else _empujeDanioX = _danioRetroceso;
+        } else if (enAireNormal){
+            _danioEnAire = true;
+            duracion = _danioDuracionAire;
+            
+
+            if (IsFacingRight) _empujeDanioX = -_danioRetrocesoAire;
+            else _empujeDanioX = _danioRetrocesoAire;
+        }
+
+
+        if (_isDashing) _cooldownTimer = _dashCooldown;
+        if (_estaEnEscalera) _ladderRegrabTimer = _danioDuracion + 0.1f;
+
+        _isDashing = false;
+        _estaEnEscalera = false;
+        _estaEnPared = false;
+        _wallJumpTimer = 0f;
+        _horizontalInput = 0f;
+
+        _estaEnDanio = true;
+        _danioTimer = _danioDuracion;
+        _invulnerableTimer = _invulnerableExtra + duracion;
+
+        float vely = _rb.velocity.y;
+        if (_danioEnAire) vely = -_danioCaidaLenta;
+        else if (vely > 0f) vely = 0f;
+
+        _rb.velocity = new Vector3(_empujeDanioX, vely, 0f);
+        CambiarEstado(Estado.Danio);
+    
     }
     
     void OnTriggerEnter(Collider other)
@@ -428,6 +521,16 @@ public class MovimientosJugador : MonoBehaviour
                 _escaleraActual = null;
             }
         }
+    }
+
+    void OnTriggerStay(Collider other)
+    {
+        if (other.CompareTag(DAMAGE_TAG)) RecibirDanio();
+    }
+
+    void OnCollisionStay(Collision collision)
+    {
+        if (collision.collider.CompareTag(DAMAGE_TAG)) RecibirDanio();
     }
 
     void OnDrawGizmosSelected()
